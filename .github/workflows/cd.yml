@@ -40,9 +40,9 @@ jobs:
           umask 077
           cp .env.production .env.deploy
           {
-            printf 'APP_DATABASE_URL="%s"\n' "$APP_DATABASE_URL"
-            printf 'KEYCLOAK_ADMIN_PASSWORD="%s"\n' "$KEYCLOAK_ADMIN_PASSWORD"
-            printf 'CLOUDFLARE_TUNNEL_TOKEN="%s"\n' "$CLOUDFLARE_TUNNEL_TOKEN"
+            printf 'APP_DATABASE_URL=%s\n' "$APP_DATABASE_URL"
+            printf 'KEYCLOAK_ADMIN_PASSWORD=%s\n' "$KEYCLOAK_ADMIN_PASSWORD"
+            printf 'CLOUDFLARE_TUNNEL_TOKEN=%s\n' "$CLOUDFLARE_TUNNEL_TOKEN"
             python3 scripts/expand-postgres-url.py
           } >> .env.deploy
 

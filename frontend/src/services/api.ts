@@ -63,8 +63,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T
 }
 
-export function getHealth(): Promise<HealthStatus> {
-  return api<HealthStatus>('/health')
+export async function getHealth(): Promise<HealthStatus> {
+  const response = await fetch(`${API_URL}/health`)
+  if (!response.ok && response.status !== 503) {
+    throw new ApiError(response.status, `${response.status} ${response.statusText}`)
+  }
+  return (await response.json()) as HealthStatus
 }
 
 export function getMe(): Promise<Me> {

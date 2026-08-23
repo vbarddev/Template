@@ -37,12 +37,14 @@ Settings → Environments → **production** → Secrets.
 
 ### Cloudflare Tunnel (manual)
 
-Create the tunnel in [Zero Trust](https://one.dash.cloudflare.com/) → **Networks** → **Tunnels** → **Create a tunnel** → **Cloudflared**. Copy the connector token into the GitHub secret. Then add public hostnames (Cloudflare will create the DNS CNAMEs). Origins must use the Compose service names; `cloudflared` runs on that Docker network.
+Create the tunnel in [Zero Trust](https://one.dash.cloudflare.com/) → **Networks** → **Tunnels** → **Create a tunnel** → **Cloudflared**. Copy the connector token into the GitHub secret. Then add public hostnames (Cloudflare will create the DNS CNAMEs).
+
+`cloudflared` in Compose uses **host networking**, like a manual `cloudflared` on the server. Origins must be localhost ports (not Docker service names):
 
 | Public hostname | Type | Origin |
 | --- | --- | --- |
-| host of `APP_PUBLIC_URL` | HTTP | `frontend:80` |
-| host of `KEYCLOAK_PUBLIC_URL` | HTTP | `keycloak:8080` |
+| host of `APP_PUBLIC_URL` | HTTP | `localhost:80` |
+| host of `KEYCLOAK_PUBLIC_URL` | HTTP | `localhost:8080` |
 
 Leave a catch-all 404 (the dashboard default). Keep `APP_PUBLIC_URL` / `KEYCLOAK_PUBLIC_URL` in `.env.production` in sync with those hostnames so CORS, Keycloak, and the frontend build match.
 
