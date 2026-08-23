@@ -17,6 +17,13 @@ What to set before running locally or deploying to production. CD copies [`.env.
 
 Do this before the first CD run. CI and CD use a runner labeled `self-hosted` and `linux`. CD uses GitHub environment **production**. The server must be able to reach both RDS endpoints.
 
+The runner user must be in the `docker` group. After adding them, restart the runner so the new group takes effect:
+
+```bash
+sudo usermod -aG docker "$USER"
+sudo systemctl restart 'actions.runner.*.service'
+```
+
 ### GitHub Secrets
 
 Settings → Environments → **production** → Secrets.

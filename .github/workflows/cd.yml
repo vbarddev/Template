@@ -46,8 +46,17 @@ jobs:
             python3 scripts/expand-postgres-url.py
           } >> .env.deploy
 
+      - name: Check Docker access
+        run: |
+          echo "user=$(id -un) uid=$(id -u)"
+          echo "process groups: $(id -nG)"
+          echo "account groups: $(id -nG "$(id -un)")"
+          getent group docker || true
+          ls -l /var/run/docker.sock || true
+          bash scripts/docker.sh info
+
       - name: Build and start Compose
-        run: docker compose --env-file .env.deploy -f docker-compose.yml up -d --build --remove-orphans
+        run: bash scripts/docker.sh compose --env-file .env.deploy -f docker-compose.yml up -d --build --remove-orphans
 
       - name: Wait for app health
         run: |
@@ -59,5 +68,5 @@ jobs:
             fi
             sleep 5
           done
-          docker compose --env-file .env.deploy -f docker-compose.yml logs --tail=80
+          bash scripts/docker.sh compose --env-file .env.deploy -f docker-compose.yml logs --tail=80
           exit 1

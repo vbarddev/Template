@@ -85,7 +85,7 @@ cd backend && npm test
 | Keycloak PostgreSQL | Amazon RDS |
 | Frontend, backend, Keycloak | Self-hosted Linux server (Docker Compose) |
 
-Install Docker Engine + Compose on the server, then install a [GitHub Actions self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners) with labels `self-hosted` and `linux`. Allow the runner user to run Docker. CI and CD both use that runner. The server must be able to reach both RDS endpoints (security group / network).
+Install Docker Engine + Compose on the server, then install a [GitHub Actions self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners) with labels `self-hosted` and `linux`. Add the runner user to the `docker` group and restart the runner service (`sudo usermod -aG docker "$USER"` then restart `actions.runner.*`). CI and CD both use that runner. The server must be able to reach both RDS endpoints (security group / network).
 
 Create two RDS databases (same instance or two): `app` and `keycloak`. Put both `postgres://` URLs, the Keycloak admin password, and the Cloudflare tunnel token in GitHub Secrets. CD writes `.env.deploy` on the runner and runs `docker compose up`.
 
