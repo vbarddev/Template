@@ -2,7 +2,7 @@ name: CD
 
 # Production: frontend, backend, and Keycloak on EKS.
 # App DB and Keycloak DB on Amazon RDS.
-# GitHub environment "production" — see README.md for variables and secrets.
+# Cluster Secrets are created from GitHub Actions secrets (environment: production).
 
 on:
   workflow_run:
@@ -72,13 +72,46 @@ jobs:
       - name: Update kubeconfig for EKS
         run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
 
-      - name: Apply Kubernetes manifests
+      - name: Apply namespace
+        run: kubectl apply -f infra/k8s/namespace.yaml
+
+      - name: Sync cluster secrets from GitHub
+        env:
+          APP_DATABASE_URL: ${{ secrets.APP_DATABASE_URL }}
+          CORS_ORIGIN: ${{ vars.APP_PUBLIC_URL }}
+          KEYCLOAK_ISSUER: ${{ vars.KEYCLOAK_PUBLIC_URL }}/realms/${{ vars.KEYCLOAK_REALM }}
+          KEYCLOAK_CLIENT_ID: ${{ vars.KEYCLOAK_CLIENT_ID }}
+          KC_DB_URL_HOST: ${{ vars.KEYCLOAK_RDS_HOST }}
+          KC_DB_URL_DATABASE: ${{ vars.KEYCLOAK_RDS_DB }}
+          KC_DB_USERNAME: ${{ vars.KEYCLOAK_RDS_USER }}
+          KC_DB_PASSWORD: ${{ secrets.KEYCLOAK_RDS_PASSWORD }}
+          KC_BOOTSTRAP_ADMIN_USERNAME: ${{ vars.KEYCLOAK_ADMIN }}
+          KC_BOOTSTRAP_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
         run: |
-          kubectl apply -f infra/k8s/namespace.yaml
+          set +x
+          kubectl -n "$EKS_NAMESPACE" create secret generic backend-env \
+            --from-literal=DATABASE_URL="$APP_DATABASE_URL" \
+            --from-literal=CORS_ORIGIN="$CORS_ORIGIN" \
+            --from-literal=KEYCLOAK_ISSUER="$KEYCLOAK_ISSUER" \
+            --from-literal=KEYCLOAK_CLIENT_ID="$KEYCLOAK_CLIENT_ID" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n "$EKS_NAMESPACE" create secret generic keycloak-env \
+            --from-literal=KC_DB_URL_HOST="$KC_DB_URL_HOST" \
+            --from-literal=KC_DB_URL_DATABASE="$KC_DB_URL_DATABASE" \
+            --from-literal=KC_DB_USERNAME="$KC_DB_USERNAME" \
+            --from-literal=KC_DB_PASSWORD="$KC_DB_PASSWORD" \
+            --from-literal=KC_BOOTSTRAP_ADMIN_USERNAME="$KC_BOOTSTRAP_ADMIN_USERNAME" \
+            --from-literal=KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply Kubernetes workloads
+        run: |
           kubectl apply -n "$EKS_NAMESPACE" \
             -f infra/k8s/backend.yaml \
             -f infra/k8s/frontend.yaml \
             -f infra/k8s/keycloak.yaml
+          kubectl -n "$EKS_NAMESPACE" set env deployment/keycloak \
+            KC_HOSTNAME="${{ vars.KEYCLOAK_PUBLIC_URL }}"
 
       - name: Set images and wait for rollout
         run: |

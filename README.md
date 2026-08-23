@@ -27,7 +27,7 @@ Local production-shaped Compose (not AWS) is still available:
 docker compose --env-file .env.development up --build
 ```
 
-AWS production is EKS (frontend, backend, Keycloak) and RDS (app DB + Keycloak DB). Fill in `.env.production`, then use the CD workflow.
+AWS production is EKS (frontend, backend, Keycloak) and RDS (app DB + Keycloak DB). Put non-secret config in GitHub **Variables** and passwords in GitHub **Secrets**; CD syncs them into the cluster.
 
 ## Layout
 
@@ -91,7 +91,7 @@ cd backend && npm test
 | Frontend, backend, Keycloak | Amazon EKS |
 | Container images | Amazon ECR |
 
-Create two RDS databases (same instance or two instances): `app` and `keycloak`. Point `.env.production` and the EKS Secrets (`infra/k8s/examples/secrets.example.yaml`) at those endpoints.
+Create two RDS databases (same instance or two instances): `app` and `keycloak`. Store the app connection string and Keycloak DB/admin passwords in GitHub Secrets. CD creates the `backend-env` and `keycloak-env` Kubernetes Secrets on each deploy.
 
 In-cluster, the backend still talks to Keycloak at `http://keycloak:8080` for JWKS. Browsers use `KEYCLOAK_PUBLIC_URL` (Ingress / ALB).
 
@@ -100,23 +100,42 @@ In-cluster, the backend still talks to Keycloak at `http://keycloak:8080` for JW
 | Workflow | Purpose |
 | --- | --- |
 | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Unit tests, type-check, frontend build, Playwright |
-| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Build/push ECR images, apply `infra/k8s`, roll out EKS, run RDS migrations as a Job |
+| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Read GitHub secrets, build/push ECR images, apply `infra/k8s`, roll out EKS, migrate RDS |
 
 Badge (replace `OWNER/REPO` after you publish the repository):
 
 [![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
 [![CD](https://github.com/OWNER/REPO/actions/workflows/cd.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/cd.yml)
 
-CD uses GitHub OIDC to assume `AWS_DEPLOY_ROLE_ARN`. Configure the GitHub environment `production`:
+Configure the GitHub environment **production** (Settings → Environments). CD uses OIDC (`AWS_DEPLOY_ROLE_ARN`) and syncs cluster Secrets from GitHub on every deploy.
 
-**Variables:** `AWS_REGION`, `EKS_CLUSTER_NAME`, `EKS_NAMESPACE`, `ECR_REGISTRY`, `ECR_REPOSITORY_FRONTEND`, `ECR_REPOSITORY_BACKEND`, `VITE_API_URL`, `KEYCLOAK_PUBLIC_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`
+**Variables** (non-secret):
 
-**Secrets:** `AWS_DEPLOY_ROLE_ARN`
+| Variable | Example |
+| --- | --- |
+| `AWS_REGION` | `ca-central-1` |
+| `EKS_CLUSTER_NAME` | `stack-check` |
+| `EKS_NAMESPACE` | `stack-check` |
+| `ECR_REGISTRY` | `123456789012.dkr.ecr.ca-central-1.amazonaws.com` |
+| `ECR_REPOSITORY_FRONTEND` | `stack-check/frontend` |
+| `ECR_REPOSITORY_BACKEND` | `stack-check/backend` |
+| `APP_PUBLIC_URL` | `https://app.example.com` |
+| `VITE_API_URL` | `/api` |
+| `KEYCLOAK_PUBLIC_URL` | `https://auth.example.com` |
+| `KEYCLOAK_REALM` | `app` |
+| `KEYCLOAK_CLIENT_ID` | `frontend` |
+| `KEYCLOAK_ADMIN` | `admin` |
+| `KEYCLOAK_RDS_HOST` | `keycloak-db.xxxxx.ca-central-1.rds.amazonaws.com` |
+| `KEYCLOAK_RDS_DB` | `keycloak` |
+| `KEYCLOAK_RDS_USER` | `keycloak` |
 
-Create `backend-env` and `keycloak-env` Secrets in the cluster before the first deploy:
+**Secrets** (Settings → Environments → production → Secrets):
 
-```bash
-kubectl apply -f infra/k8s/examples/secrets.example.yaml
-```
+| Secret | Used for |
+| --- | --- |
+| `AWS_DEPLOY_ROLE_ARN` | GitHub OIDC role that can push to ECR and talk to EKS |
+| `APP_DATABASE_URL` | App RDS URL (`postgres://app:…@app-db…:5432/app`) → Secret `backend-env` |
+| `KEYCLOAK_RDS_PASSWORD` | Keycloak RDS password → Secret `keycloak-env` |
+| `KEYCLOAK_ADMIN_PASSWORD` | Keycloak bootstrap admin password → Secret `keycloak-env` |
 
-The IAM role needs ECR push, `eks:DescribeCluster`, and Kubernetes RBAC in `EKS_NAMESPACE`. CD runs after CI succeeds on `main` (or from **workflow_dispatch**).
+The IAM role needs ECR push, `eks:DescribeCluster`, and Kubernetes RBAC in `EKS_NAMESPACE` (including create/update Secrets). CD runs after CI succeeds on `main`, or from **Run workflow**.
