@@ -1,0 +1,97 @@
+name: CD
+
+# Production: frontend, backend, and Keycloak on EKS.
+# App DB and Keycloak DB on Amazon RDS.
+# GitHub environment "production" — see README.md for variables and secrets.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to EKS
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      EKS_NAMESPACE: ${{ vars.EKS_NAMESPACE }}
+      ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        working-directory: backend
+        run: |
+          docker build --target prod \
+            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:latest" \
+            .
+          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:latest"
+
+      - name: Build and push frontend image
+        working-directory: frontend
+        run: |
+          docker build --target prod \
+            --build-arg VITE_API_URL="${{ vars.VITE_API_URL }}" \
+            --build-arg VITE_KEYCLOAK_URL="${{ vars.KEYCLOAK_PUBLIC_URL }}" \
+            --build-arg VITE_KEYCLOAK_REALM="${{ vars.KEYCLOAK_REALM }}" \
+            --build-arg VITE_KEYCLOAK_CLIENT_ID="${{ vars.KEYCLOAK_CLIENT_ID }}" \
+            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:latest" \
+            .
+          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:latest"
+
+      - name: Update kubeconfig for EKS
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Apply Kubernetes manifests
+        run: |
+          kubectl apply -f infra/k8s/namespace.yaml
+          kubectl apply -n "$EKS_NAMESPACE" \
+            -f infra/k8s/backend.yaml \
+            -f infra/k8s/frontend.yaml \
+            -f infra/k8s/keycloak.yaml
+
+      - name: Set images and wait for rollout
+        run: |
+          kubectl -n "$EKS_NAMESPACE" set image deployment/backend \
+            backend="$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:$IMAGE_TAG"
+          kubectl -n "$EKS_NAMESPACE" set image deployment/frontend \
+            frontend="$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:$IMAGE_TAG"
+          kubectl -n "$EKS_NAMESPACE" rollout status deployment/backend --timeout=180s
+          kubectl -n "$EKS_NAMESPACE" rollout status deployment/frontend --timeout=180s
+          kubectl -n "$EKS_NAMESPACE" rollout status deployment/keycloak --timeout=300s
+
+      - name: Run app RDS migrations (in-cluster Job)
+        run: |
+          kubectl -n "$EKS_NAMESPACE" delete job app-migrate --ignore-not-found
+          kubectl -n "$EKS_NAMESPACE" create job app-migrate --from=cronjob/app-migrate
+          kubectl -n "$EKS_NAMESPACE" wait --for=condition=complete job/app-migrate --timeout=180s

@@ -21,13 +21,13 @@ Then open [http://localhost:5173](http://localhost:5173).
 
 Demo user: `demo` / `demo` (realm `app`).
 
-Production-shaped stack (nginx frontend, compiled API, Keycloak `start`):
+Local production-shaped Compose (not AWS) is still available:
 
 ```bash
-docker compose --env-file .env.production up --build
+docker compose --env-file .env.development up --build
 ```
 
-Frontend is on [http://localhost](http://localhost). Change `CHANGE_ME` passwords in `.env.production` first.
+AWS production is EKS (frontend, backend, Keycloak) and RDS (app DB + Keycloak DB). Fill in `.env.production`, then use the CD workflow.
 
 ## Layout
 
@@ -35,8 +35,9 @@ Frontend is on [http://localhost](http://localhost). Change `CHANGE_ME` password
 frontend/     Vue 3, Vite, TypeScript, Pinia, Vitest, Playwright
 backend/      Express, TypeScript, pg, node-pg-migrate
 keycloak/     Realm import for the local IdP
-infra/        Postgres init (creates the Keycloak database)
-.github/      CI workflow with a placeholder deploy job
+infra/postgres/   Local Postgres init (creates the Keycloak database)
+infra/k8s/        EKS manifests for frontend, backend, Keycloak
+.github/          CI tests and CD to ECR / EKS
 ```
 
 ## Environment files
@@ -44,11 +45,11 @@ infra/        Postgres init (creates the Keycloak database)
 | File | Used by |
 | --- | --- |
 | `.env.development` | Dev Compose (ports, DB, Keycloak admin) |
-| `.env.production` | Prod Compose |
+| `.env.production` | AWS production (RDS endpoints, EKS/ECR, public URLs) |
 | `frontend/.env.development` | Vite dev (`VITE_*`, Keycloak public URL) |
-| `frontend/.env.production` | Vite production build |
+| `frontend/.env.production` | Vite production build (public Keycloak / API URLs) |
 | `backend/.env.development` | API when run on the host or in dev Compose |
-| `backend/.env.production` | API in production Compose |
+| `backend/.env.production` | API in EKS (RDS `DATABASE_URL`, public Keycloak issuer) |
 
 Dev env files point at local Postgres (`app` / `app` @ `localhost:5432`) and Keycloak (`http://localhost:8080`, realm `app`, client `frontend`). Inside Compose, the API JWKS URL is overridden to `http://keycloak:8080` so token verification works on the Docker network while the browser still uses `localhost`.
 
@@ -81,12 +82,41 @@ cd frontend && npm run test:unit && npm run test:e2e
 cd backend && npm test
 ```
 
-## CI/CD placeholder
+## AWS production
 
-GitHub Actions workflow: [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)
+| Workload | Where it runs |
+| --- | --- |
+| App PostgreSQL | Amazon RDS |
+| Keycloak PostgreSQL | Amazon RDS |
+| Frontend, backend, Keycloak | Amazon EKS |
+| Container images | Amazon ECR |
+
+Create two RDS databases (same instance or two instances): `app` and `keycloak`. Point `.env.production` and the EKS Secrets (`infra/k8s/examples/secrets.example.yaml`) at those endpoints.
+
+In-cluster, the backend still talks to Keycloak at `http://keycloak:8080` for JWKS. Browsers use `KEYCLOAK_PUBLIC_URL` (Ingress / ALB).
+
+## CI/CD
+
+| Workflow | Purpose |
+| --- | --- |
+| [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Unit tests, type-check, frontend build, Playwright |
+| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Build/push ECR images, apply `infra/k8s`, roll out EKS, run RDS migrations as a Job |
 
 Badge (replace `OWNER/REPO` after you publish the repository):
 
 [![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CD](https://github.com/OWNER/REPO/actions/workflows/cd.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/cd.yml)
 
-The `deploy` job is a stub. After CI is green on `main`, replace that step with image builds, registry pushes, migrations, and your rollout of `docker-compose.yml`.
+CD uses GitHub OIDC to assume `AWS_DEPLOY_ROLE_ARN`. Configure the GitHub environment `production`:
+
+**Variables:** `AWS_REGION`, `EKS_CLUSTER_NAME`, `EKS_NAMESPACE`, `ECR_REGISTRY`, `ECR_REPOSITORY_FRONTEND`, `ECR_REPOSITORY_BACKEND`, `VITE_API_URL`, `KEYCLOAK_PUBLIC_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`
+
+**Secrets:** `AWS_DEPLOY_ROLE_ARN`
+
+Create `backend-env` and `keycloak-env` Secrets in the cluster before the first deploy:
+
+```bash
+kubectl apply -f infra/k8s/examples/secrets.example.yaml
+```
+
+The IAM role needs ECR push, `eks:DescribeCluster`, and Kubernetes RBAC in `EKS_NAMESPACE`. CD runs after CI succeeds on `main` (or from **workflow_dispatch**).

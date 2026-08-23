@@ -1,3 +1,5 @@
+# Local production-shaped Compose only (Postgres + Keycloak in Docker).
+# Real production runs on EKS with RDS. See .env.production and .github/workflows/cd.yml.
 name: stack-check-prod
 
 x-dns: &dns
