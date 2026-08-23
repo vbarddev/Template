@@ -1,6 +1,6 @@
 # Configuration
 
-What to set before running locally or deploying to production. CD copies [`.env.production`](./.env.production) to `.env.deploy` on the runner, then appends GitHub Secrets and a generated Cloudflare tunnel token.
+What to set before running locally or deploying to production. CD copies [`.env.production`](./.env.production) to `.env.deploy` on the runner, then appends GitHub Secrets.
 
 | File | Used by |
 | --- | --- |
@@ -26,21 +26,18 @@ Settings → Environments → **production** → Secrets.
 | `APP_DATABASE_URL` | yes | App RDS URL: `postgres://user:password@host:5432/app` |
 | `KEYCLOAK_DATABASE_URL` | yes | Keycloak RDS URL: `postgres://user:password@host:5432/keycloak` |
 | `KEYCLOAK_ADMIN_PASSWORD` | yes | Keycloak admin console password (not the DB password) |
-| `CLOUDFLARE_API_TOKEN` | yes | Token with **Account → Cloudflare Tunnel:Edit** and **Zone → DNS:Edit** |
+| `CLOUDFLARE_TUNNEL_TOKEN` | yes | Connector token from a Cloudflare Tunnel you create in the dashboard |
 
-Do **not** create `CLOUDFLARE_TUNNEL_TOKEN`. CD creates or reuses the tunnel and writes that at deploy time.
+### Cloudflare Tunnel (manual)
 
-### Cloudflare Tunnel routes
+Create the tunnel in [Zero Trust](https://one.dash.cloudflare.com/) → **Networks** → **Tunnels** → **Create a tunnel** → **Cloudflared**. Copy the connector token into the GitHub secret. Then add public hostnames (Cloudflare will create the DNS CNAMEs). Origins must use the Compose service names; `cloudflared` runs on that Docker network.
 
-CD reads `APP_PUBLIC_URL` and `KEYCLOAK_PUBLIC_URL`, creates proxied CNAMEs on `CLOUDFLARE_ZONE_ID`, and sets this ingress (tunnel name `CLOUDFLARE_TUNNEL_NAME`):
+| Public hostname | Type | Origin |
+| --- | --- | --- |
+| host of `APP_PUBLIC_URL` | HTTP | `frontend:80` |
+| host of `KEYCLOAK_PUBLIC_URL` | HTTP | `keycloak:8080` |
 
-| Public hostname | Origin |
-| --- | --- |
-| host of `APP_PUBLIC_URL` | `http://frontend:80` |
-| host of `KEYCLOAK_PUBLIC_URL` | `http://keycloak:8080` |
-| everything else | HTTP 404 |
-
-Both hostnames must belong to that Cloudflare zone. If the two URLs share a host, only the frontend route is created.
+Leave a catch-all 404 (the dashboard default). Keep `APP_PUBLIC_URL` / `KEYCLOAK_PUBLIC_URL` in `.env.production` in sync with those hostnames so CORS, Keycloak, and the frontend build match.
 
 ### `.env.production` — must set
 
@@ -52,8 +49,6 @@ Replace placeholders before deploy.
 | `KEYCLOAK_PUBLIC_URL` | `https://auth.barddev.ca` |
 | `VITE_KEYCLOAK_URL` | Same as `KEYCLOAK_PUBLIC_URL` (Compose bakes `KEYCLOAK_PUBLIC_URL` into the frontend image) |
 | `VITE_ALLOWED_HOSTS` | App hostname(s), comma-separated: `template.barddev.ca` |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account id |
-| `CLOUDFLARE_ZONE_ID` | Zone id for the tunnel hostnames |
 
 ### `.env.production` — defaults (optional)
 
@@ -61,7 +56,6 @@ Replace placeholders before deploy.
 | --- | --- |
 | `FRONTEND_PORT` | `80` |
 | `KEYCLOAK_PORT` | `8080` |
-| `CLOUDFLARE_TUNNEL_NAME` | `stack-check` |
 | `KEYCLOAK_ADMIN` | `admin` |
 | `KEYCLOAK_REALM` | `app` |
 | `KEYCLOAK_CLIENT_ID` | `frontend` |
@@ -81,7 +75,7 @@ Set on the container from `.env.deploy`; you do not need to edit `backend/.env.p
 | `KEYCLOAK_JWKS_URI` | `http://keycloak:8080/realms/app/protocol/openid-connect/certs` |
 | `KC_DB_URL_HOST` / `PORT` / `DATABASE` / `USERNAME` / `PASSWORD` | Parsed from secret `KEYCLOAK_DATABASE_URL` |
 | `KC_BOOTSTRAP_ADMIN_PASSWORD` | Secret `KEYCLOAK_ADMIN_PASSWORD` |
-| `TUNNEL_TOKEN` | Generated `CLOUDFLARE_TUNNEL_TOKEN` |
+| `TUNNEL_TOKEN` | Secret `CLOUDFLARE_TUNNEL_TOKEN` |
 
 ### Keycloak client (production)
 

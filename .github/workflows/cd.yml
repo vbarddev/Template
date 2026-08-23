@@ -34,6 +34,7 @@ jobs:
           APP_DATABASE_URL: ${{ secrets.APP_DATABASE_URL }}
           KEYCLOAK_DATABASE_URL: ${{ secrets.KEYCLOAK_DATABASE_URL }}
           KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
         run: |
           set +x
           umask 077
@@ -41,20 +42,9 @@ jobs:
           {
             printf 'APP_DATABASE_URL="%s"\n' "$APP_DATABASE_URL"
             printf 'KEYCLOAK_ADMIN_PASSWORD="%s"\n' "$KEYCLOAK_ADMIN_PASSWORD"
+            printf 'CLOUDFLARE_TUNNEL_TOKEN="%s"\n' "$CLOUDFLARE_TUNNEL_TOKEN"
             python3 scripts/expand-postgres-url.py
           } >> .env.deploy
-
-      - name: Initialize Cloudflare Tunnel
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set +x
-          set -a
-          # shellcheck disable=SC1091
-          . ./.env.production
-          set +a
-          token="$(python3 scripts/init-cloudflare-tunnel.py)"
-          printf 'CLOUDFLARE_TUNNEL_TOKEN=%s\n' "$token" >> .env.deploy
 
       - name: Build and start Compose
         run: docker compose --env-file .env.deploy -f docker-compose.yml up -d --build --remove-orphans

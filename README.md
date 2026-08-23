@@ -87,16 +87,16 @@ cd backend && npm test
 
 Install Docker Engine + Compose on the server, then install a [GitHub Actions self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners) with labels `self-hosted` and `linux`. Allow the runner user to run Docker. The server must be able to reach both RDS endpoints (security group / network).
 
-Create two RDS databases (same instance or two): `app` and `keycloak`. Put both `postgres://` URLs plus the Keycloak admin password in GitHub Secrets. CD writes `.env.deploy` on the runner and runs `docker compose up`.
+Create two RDS databases (same instance or two): `app` and `keycloak`. Put both `postgres://` URLs, the Keycloak admin password, and the Cloudflare tunnel token in GitHub Secrets. CD writes `.env.deploy` on the runner and runs `docker compose up`.
 
-On the server, the backend talks to Keycloak at `http://keycloak:8080` for JWKS. Browsers reach the app through a Cloudflare Tunnel that CD creates or reuses (`cloudflared` in Compose). `APP_PUBLIC_URL` and `KEYCLOAK_PUBLIC_URL` must be hostnames on a zone already in your Cloudflare account.
+On the server, the backend talks to Keycloak at `http://keycloak:8080` for JWKS. Browsers reach the app through `cloudflared` in Compose. Create the Cloudflare Tunnel and public hostnames in the dashboard, then put the connector token in GitHub Secrets. Keep `APP_PUBLIC_URL` and `KEYCLOAK_PUBLIC_URL` in sync with those hostnames.
 
 ## CI/CD
 
 | Workflow | Purpose |
 | --- | --- |
 | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Unit tests, type-check, frontend build, Playwright |
-| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Merge `.env.production` with GitHub secrets, init Cloudflare Tunnel, start Compose |
+| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Merge `.env.production` with GitHub secrets, start Compose |
 
 Badge (replace `OWNER/REPO` after you publish the repository):
 
@@ -105,4 +105,4 @@ Badge (replace `OWNER/REPO` after you publish the repository):
 
 Configure the GitHub environment **production** (Settings → Environments). CD runs on the self-hosted runner after CI succeeds on `main`, or from **Run workflow**.
 
-See [CONFIG.md](./CONFIG.md) for GitHub Secrets, tunnel routes, and production env variables. CD runs `scripts/init-cloudflare-tunnel.py` before Compose: it creates the named tunnel if needed, points ingress at `frontend:80` and `keycloak:8080`, upserts proxied CNAMEs, and writes `CLOUDFLARE_TUNNEL_TOKEN` into `.env.deploy`. The `cloudflared` service then connects with that token.
+See [CONFIG.md](./CONFIG.md) for GitHub Secrets, tunnel routes, and production env variables. `cloudflared` connects with `CLOUDFLARE_TUNNEL_TOKEN` from GitHub Secrets.
