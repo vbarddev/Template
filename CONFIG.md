@@ -15,7 +15,7 @@ What to set before running locally or deploying to production. CD copies [`.env.
 
 ## Production checklist
 
-Do this before the first CD run. CD uses GitHub environment **production** on a runner labeled `self-hosted` and `linux`. The server must be able to reach both RDS endpoints.
+Do this before the first CD run. CI and CD use a runner labeled `self-hosted` and `linux`. CD uses GitHub environment **production**. The server must be able to reach both RDS endpoints.
 
 ### GitHub Secrets
 
