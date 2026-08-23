@@ -28,6 +28,13 @@ jobs:
         env:
           CI: true
 
+  deploy:
+    name: Deploy
+    needs: [frontend, backend]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    uses: ./.github/workflows/cd.yml
+    secrets: inherit
+
   backend:
     name: Backend
     runs-on: [self-hosted, linux]

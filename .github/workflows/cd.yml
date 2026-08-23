@@ -5,10 +5,7 @@ name: CD
 # Non-secret config comes from .env.production. DB URLs, passwords, and tokens come from GitHub Secrets.
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -18,16 +15,13 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to server
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: [self-hosted, linux]
     environment: production
     env:
-      IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+      IMAGE_TAG: ${{ github.sha }}
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Write deploy env (repo config + GitHub secrets)
         env:
