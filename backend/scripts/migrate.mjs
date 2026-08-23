@@ -8,6 +8,14 @@ const envFile = process.env.NODE_ENV === 'production' ? '.env.production' : '.en
 
 dotenv.config({ path: path.join(root, envFile) })
 
+if (process.env.DATABASE_URL && !process.env.DATABASE_URL.includes('sslmode=')) {
+  const url = process.env.DATABASE_URL
+  const needsSsl = process.env.NODE_ENV === 'production' || url.includes('rds.amazonaws.com')
+  if (needsSsl) {
+    process.env.DATABASE_URL = `${url}${url.includes('?') ? '&' : '?'}sslmode=no-verify`
+  }
+}
+
 const args = process.argv.slice(2)
 const migrateArgs = args.length > 0 ? args : ['up']
 const retries = Number(process.env.MIGRATE_RETRIES ?? 30)

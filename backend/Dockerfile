@@ -24,4 +24,4 @@ COPY migrations ./migrations
 COPY scripts ./scripts
 COPY .env.production ./.env.production
 EXPOSE 3000
-CMD ["sh", "-c", "npm run migrate && node dist/index.js"]
+CMD ["node", "dist/index.js"]

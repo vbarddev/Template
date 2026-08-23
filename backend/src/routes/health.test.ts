@@ -59,4 +59,12 @@ describe('GET /api/health', () => {
     expect(response.body.authProvider).toBe(false)
     expect(response.body.noteCount).toBeNull()
   })
+
+  it('GET /api/live is up without checking dependencies', async () => {
+    const response = await request(createApp()).get('/api/live')
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({ ok: true })
+    expect(pool.query).not.toHaveBeenCalled()
+  })
 })

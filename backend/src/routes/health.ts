@@ -24,6 +24,10 @@ async function checkAuthProvider(): Promise<boolean> {
   }
 }
 
+healthRouter.get('/live', (_req, res) => {
+  res.status(200).json({ ok: true })
+})
+
 healthRouter.get('/health', async (_req, res) => {
   const [database, authProvider] = await Promise.all([checkDatabase(), checkAuthProvider()])
 
