@@ -6,6 +6,6 @@ const app = createApp()
 
 await waitForDatabase()
 
-app.listen(config.port, () => {
+app.listen(config.port, '0.0.0.0', () => {
   console.log(`API listening on port ${config.port}`)
 })
