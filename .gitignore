@@ -4,6 +4,7 @@ coverage/
 *.log
 .DS_Store
 .env.local
+.env.deploy
 *.local
 
 # Playwright

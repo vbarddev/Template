@@ -1,8 +1,8 @@
 name: CD
 
-# Production: frontend, backend, and Keycloak on EKS.
+# Production: frontend, backend, and Keycloak on a self-hosted Linux server.
 # App DB and Keycloak DB on Amazon RDS.
-# Cluster Secrets are created from GitHub Actions secrets (environment: production).
+# Non-secret config comes from .env.production. DB URLs, passwords, and tokens come from GitHub Secrets.
 
 on:
   workflow_run:
@@ -17,18 +17,11 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy to EKS
+    name: Deploy to server
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     environment: production
-    permissions:
-      id-token: write
-      contents: read
     env:
-      AWS_REGION: ${{ vars.AWS_REGION }}
-      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-      EKS_NAMESPACE: ${{ vars.EKS_NAMESPACE }}
-      ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
       IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
 
     steps:
@@ -36,95 +29,45 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Log in to Amazon ECR
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Build and push backend image
-        working-directory: backend
-        run: |
-          docker build --target prod \
-            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:$IMAGE_TAG" \
-            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:latest" \
-            .
-          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:latest"
-
-      - name: Build and push frontend image
-        working-directory: frontend
-        run: |
-          docker build --target prod \
-            --build-arg VITE_API_URL="${{ vars.VITE_API_URL }}" \
-            --build-arg VITE_KEYCLOAK_URL="${{ vars.KEYCLOAK_PUBLIC_URL }}" \
-            --build-arg VITE_KEYCLOAK_REALM="${{ vars.KEYCLOAK_REALM }}" \
-            --build-arg VITE_KEYCLOAK_CLIENT_ID="${{ vars.KEYCLOAK_CLIENT_ID }}" \
-            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:$IMAGE_TAG" \
-            -t "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:latest" \
-            .
-          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:latest"
-
-      - name: Update kubeconfig for EKS
-        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
-
-      - name: Apply namespace
-        run: kubectl apply -f infra/k8s/namespace.yaml
-
-      - name: Sync cluster secrets from GitHub
+      - name: Write deploy env (repo config + GitHub secrets)
         env:
           APP_DATABASE_URL: ${{ secrets.APP_DATABASE_URL }}
-          CORS_ORIGIN: ${{ vars.APP_PUBLIC_URL }}
-          KEYCLOAK_ISSUER: ${{ vars.KEYCLOAK_PUBLIC_URL }}/realms/${{ vars.KEYCLOAK_REALM }}
-          KEYCLOAK_CLIENT_ID: ${{ vars.KEYCLOAK_CLIENT_ID }}
-          KC_DB_URL_HOST: ${{ vars.KEYCLOAK_RDS_HOST }}
-          KC_DB_URL_DATABASE: ${{ vars.KEYCLOAK_RDS_DB }}
-          KC_DB_USERNAME: ${{ vars.KEYCLOAK_RDS_USER }}
-          KC_DB_PASSWORD: ${{ secrets.KEYCLOAK_RDS_PASSWORD }}
-          KC_BOOTSTRAP_ADMIN_USERNAME: ${{ vars.KEYCLOAK_ADMIN }}
-          KC_BOOTSTRAP_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+          KEYCLOAK_DATABASE_URL: ${{ secrets.KEYCLOAK_DATABASE_URL }}
+          KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
         run: |
           set +x
-          kubectl -n "$EKS_NAMESPACE" create secret generic backend-env \
-            --from-literal=DATABASE_URL="$APP_DATABASE_URL" \
-            --from-literal=CORS_ORIGIN="$CORS_ORIGIN" \
-            --from-literal=KEYCLOAK_ISSUER="$KEYCLOAK_ISSUER" \
-            --from-literal=KEYCLOAK_CLIENT_ID="$KEYCLOAK_CLIENT_ID" \
-            --dry-run=client -o yaml | kubectl apply -f -
-          kubectl -n "$EKS_NAMESPACE" create secret generic keycloak-env \
-            --from-literal=KC_DB_URL_HOST="$KC_DB_URL_HOST" \
-            --from-literal=KC_DB_URL_DATABASE="$KC_DB_URL_DATABASE" \
-            --from-literal=KC_DB_USERNAME="$KC_DB_USERNAME" \
-            --from-literal=KC_DB_PASSWORD="$KC_DB_PASSWORD" \
-            --from-literal=KC_BOOTSTRAP_ADMIN_USERNAME="$KC_BOOTSTRAP_ADMIN_USERNAME" \
-            --from-literal=KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          umask 077
+          cp .env.production .env.deploy
+          {
+            printf 'APP_DATABASE_URL="%s"\n' "$APP_DATABASE_URL"
+            printf 'KEYCLOAK_ADMIN_PASSWORD="%s"\n' "$KEYCLOAK_ADMIN_PASSWORD"
+            python3 scripts/expand-postgres-url.py
+          } >> .env.deploy
 
-      - name: Apply Kubernetes workloads
+      - name: Initialize Cloudflare Tunnel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          kubectl apply -n "$EKS_NAMESPACE" \
-            -f infra/k8s/backend.yaml \
-            -f infra/k8s/frontend.yaml \
-            -f infra/k8s/keycloak.yaml
-          kubectl -n "$EKS_NAMESPACE" set env deployment/keycloak \
-            KC_HOSTNAME="${{ vars.KEYCLOAK_PUBLIC_URL }}"
+          set +x
+          set -a
+          # shellcheck disable=SC1091
+          . ./.env.production
+          set +a
+          token="$(python3 scripts/init-cloudflare-tunnel.py)"
+          printf 'CLOUDFLARE_TUNNEL_TOKEN=%s\n' "$token" >> .env.deploy
 
-      - name: Set images and wait for rollout
-        run: |
-          kubectl -n "$EKS_NAMESPACE" set image deployment/backend \
-            backend="$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_BACKEND }}:$IMAGE_TAG"
-          kubectl -n "$EKS_NAMESPACE" set image deployment/frontend \
-            frontend="$ECR_REGISTRY/${{ vars.ECR_REPOSITORY_FRONTEND }}:$IMAGE_TAG"
-          kubectl -n "$EKS_NAMESPACE" rollout status deployment/backend --timeout=180s
-          kubectl -n "$EKS_NAMESPACE" rollout status deployment/frontend --timeout=180s
-          kubectl -n "$EKS_NAMESPACE" rollout status deployment/keycloak --timeout=300s
+      - name: Build and start Compose
+        run: docker compose --env-file .env.deploy -f docker-compose.yml up -d --build --remove-orphans
 
-      - name: Run app RDS migrations (in-cluster Job)
+      - name: Wait for app health
         run: |
-          kubectl -n "$EKS_NAMESPACE" delete job app-migrate --ignore-not-found
-          kubectl -n "$EKS_NAMESPACE" create job app-migrate --from=cronjob/app-migrate
-          kubectl -n "$EKS_NAMESPACE" wait --for=condition=complete job/app-migrate --timeout=180s
+          port="$(grep -E '^FRONTEND_PORT=' .env.deploy | tail -n1 | cut -d= -f2- | tr -d '[:space:]')"
+          port="${port:-80}"
+          for i in $(seq 1 36); do
+            if curl -fsS "http://127.0.0.1:${port}/api/health"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          docker compose --env-file .env.deploy -f docker-compose.yml logs --tail=80
+          exit 1

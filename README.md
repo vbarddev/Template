@@ -21,35 +21,30 @@ Then open [http://localhost:5173](http://localhost:5173).
 
 Demo user: `demo` / `demo` (realm `app`).
 
-Local production-shaped Compose (not AWS) is still available:
-
-```bash
-docker compose --env-file .env.development up --build
-```
-
-AWS production is EKS (frontend, backend, Keycloak) and RDS (app DB + Keycloak DB). Put non-secret config in GitHub **Variables** and passwords in GitHub **Secrets**; CD syncs them into the cluster.
-
 ## Layout
 
 ```
-frontend/     Vue 3, Vite, TypeScript, Pinia, Vitest, Playwright
-backend/      Express, TypeScript, pg, node-pg-migrate
-keycloak/     Realm import for the local IdP
+frontend/         Vue 3, Vite, TypeScript, Pinia, Vitest, Playwright
+backend/          Express, TypeScript, pg, node-pg-migrate
+keycloak/         Realm import for the local IdP
 infra/postgres/   Local Postgres init (creates the Keycloak database)
-infra/k8s/        EKS manifests for frontend, backend, Keycloak
-.github/          CI tests and CD to ECR / EKS
+docker-compose.dev.yml   Local stack (Postgres in Docker)
+docker-compose.yml       Production stack on the Linux server (RDS, no local Postgres)
+.github/          CI tests and CD onto the self-hosted runner
 ```
 
 ## Environment files
 
+Secrets, tunnel routes, and every env variable are listed in [CONFIG.md](./CONFIG.md).
+
 | File | Used by |
 | --- | --- |
-| `.env.development` | Dev Compose (ports, DB, Keycloak admin) |
-| `.env.production` | AWS production (RDS endpoints, EKS/ECR, public URLs) |
+| `.env.development` | Dev Compose (ports, local DB, Keycloak admin) |
+| `.env.production` | Production Compose on the Linux server (public URLs, Cloudflare ids, ports) |
 | `frontend/.env.development` | Vite dev (`VITE_*`, Keycloak public URL) |
 | `frontend/.env.production` | Vite production build (public Keycloak / API URLs) |
 | `backend/.env.development` | API when run on the host or in dev Compose |
-| `backend/.env.production` | API in EKS (RDS `DATABASE_URL`, public Keycloak issuer) |
+| `backend/.env.production` | API on the server (RDS `DATABASE_URL`, public Keycloak issuer) |
 
 Dev env files point at local Postgres (`app` / `app` @ `localhost:5432`) and Keycloak (`http://localhost:8080`, realm `app`, client `frontend`). Inside Compose, the API JWKS URL is overridden to `http://keycloak:8080` so token verification works on the Docker network while the browser still uses `localhost`.
 
@@ -82,60 +77,32 @@ cd frontend && npm run test:unit && npm run test:e2e
 cd backend && npm test
 ```
 
-## AWS production
+## Production
 
 | Workload | Where it runs |
 | --- | --- |
 | App PostgreSQL | Amazon RDS |
 | Keycloak PostgreSQL | Amazon RDS |
-| Frontend, backend, Keycloak | Amazon EKS |
-| Container images | Amazon ECR |
+| Frontend, backend, Keycloak | Self-hosted Linux server (Docker Compose) |
 
-Create two RDS databases (same instance or two instances): `app` and `keycloak`. Store the app connection string and Keycloak DB/admin passwords in GitHub Secrets. CD creates the `backend-env` and `keycloak-env` Kubernetes Secrets on each deploy.
+Install Docker Engine + Compose on the server, then install a [GitHub Actions self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners) with labels `self-hosted` and `linux`. Allow the runner user to run Docker. The server must be able to reach both RDS endpoints (security group / network).
 
-In-cluster, the backend still talks to Keycloak at `http://keycloak:8080` for JWKS. Browsers use `KEYCLOAK_PUBLIC_URL` (Ingress / ALB).
+Create two RDS databases (same instance or two): `app` and `keycloak`. Put both `postgres://` URLs plus the Keycloak admin password in GitHub Secrets. CD writes `.env.deploy` on the runner and runs `docker compose up`.
+
+On the server, the backend talks to Keycloak at `http://keycloak:8080` for JWKS. Browsers reach the app through a Cloudflare Tunnel that CD creates or reuses (`cloudflared` in Compose). `APP_PUBLIC_URL` and `KEYCLOAK_PUBLIC_URL` must be hostnames on a zone already in your Cloudflare account.
 
 ## CI/CD
 
 | Workflow | Purpose |
 | --- | --- |
 | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Unit tests, type-check, frontend build, Playwright |
-| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Read GitHub secrets, build/push ECR images, apply `infra/k8s`, roll out EKS, migrate RDS |
+| [`.github/workflows/cd.yml`](./.github/workflows/cd.yml) | Merge `.env.production` with GitHub secrets, init Cloudflare Tunnel, start Compose |
 
 Badge (replace `OWNER/REPO` after you publish the repository):
 
 [![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
 [![CD](https://github.com/OWNER/REPO/actions/workflows/cd.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/cd.yml)
 
-Configure the GitHub environment **production** (Settings → Environments). CD uses OIDC (`AWS_DEPLOY_ROLE_ARN`) and syncs cluster Secrets from GitHub on every deploy.
+Configure the GitHub environment **production** (Settings → Environments). CD runs on the self-hosted runner after CI succeeds on `main`, or from **Run workflow**.
 
-**Variables** (non-secret):
-
-| Variable | Example |
-| --- | --- |
-| `AWS_REGION` | `ca-central-1` |
-| `EKS_CLUSTER_NAME` | `stack-check` |
-| `EKS_NAMESPACE` | `stack-check` |
-| `ECR_REGISTRY` | `123456789012.dkr.ecr.ca-central-1.amazonaws.com` |
-| `ECR_REPOSITORY_FRONTEND` | `stack-check/frontend` |
-| `ECR_REPOSITORY_BACKEND` | `stack-check/backend` |
-| `APP_PUBLIC_URL` | `https://app.example.com` |
-| `VITE_API_URL` | `/api` |
-| `KEYCLOAK_PUBLIC_URL` | `https://auth.example.com` |
-| `KEYCLOAK_REALM` | `app` |
-| `KEYCLOAK_CLIENT_ID` | `frontend` |
-| `KEYCLOAK_ADMIN` | `admin` |
-| `KEYCLOAK_RDS_HOST` | `keycloak-db.xxxxx.ca-central-1.rds.amazonaws.com` |
-| `KEYCLOAK_RDS_DB` | `keycloak` |
-| `KEYCLOAK_RDS_USER` | `keycloak` |
-
-**Secrets** (Settings → Environments → production → Secrets):
-
-| Secret | Used for |
-| --- | --- |
-| `AWS_DEPLOY_ROLE_ARN` | GitHub OIDC role that can push to ECR and talk to EKS |
-| `APP_DATABASE_URL` | App RDS URL (`postgres://app:…@app-db…:5432/app`) → Secret `backend-env` |
-| `KEYCLOAK_RDS_PASSWORD` | Keycloak RDS password → Secret `keycloak-env` |
-| `KEYCLOAK_ADMIN_PASSWORD` | Keycloak bootstrap admin password → Secret `keycloak-env` |
-
-The IAM role needs ECR push, `eks:DescribeCluster`, and Kubernetes RBAC in `EKS_NAMESPACE` (including create/update Secrets). CD runs after CI succeeds on `main`, or from **Run workflow**.
+See [CONFIG.md](./CONFIG.md) for GitHub Secrets, tunnel routes, and production env variables. CD runs `scripts/init-cloudflare-tunnel.py` before Compose: it creates the named tunnel if needed, points ingress at `frontend:80` and `keycloak:8080`, upserts proxied CNAMEs, and writes `CLOUDFLARE_TUNNEL_TOKEN` into `.env.deploy`. The `cloudflared` service then connects with that token.
